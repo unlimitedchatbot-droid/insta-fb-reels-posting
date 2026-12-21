@@ -174,21 +174,40 @@ def pick_topic(override):
     return left[0]
 
 
+def _parse_json(text):
+    """Parse Gemini's JSON. strict=False allows real line breaks inside strings (the long caption has them)."""
+    text = text.strip()
+    try:
+        return json.loads(text, strict=False)
+    except json.JSONDecodeError:
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()          # remove ```json fences
+        start, end = text.find("{"), text.rfind("}")
+        if start != -1 and end > start:
+            text = text[start:end + 1]
+        return json.loads(text, strict=False)
+
+
 def gemini_json(client, prompt):
-    """Call Gemini and return the parsed JSON, trying each model in GEMINI_MODELS until one exists."""
+    """Call Gemini and return the parsed JSON, trying each model in GEMINI_MODELS until one exists.
+    A badly formed answer is asked for again (up to 3 times) instead of stopping the whole run."""
     last = None
     for model in GEMINI_MODELS:
-        try:
-            resp = client.models.generate_content(
-                model=model, contents=prompt, config={"response_mime_type": "application/json"})
-            return json.loads(resp.text)
-        except Exception as e:
-            msg = str(e)
-            if "NOT_FOUND" in msg or "404" in msg or "no longer available" in msg:
-                print(f"Gemini model {model} not available, trying the next one")
+        for attempt in range(1, 4):
+            try:
+                resp = client.models.generate_content(
+                    model=model, contents=prompt, config={"response_mime_type": "application/json"})
+                return _parse_json(resp.text)
+            except json.JSONDecodeError as e:
+                print(f"Gemini sent unreadable JSON (try {attempt}/3): {e}")
                 last = e
                 continue
-            raise
+            except Exception as e:
+                msg = str(e)
+                if "NOT_FOUND" in msg or "404" in msg or "no longer available" in msg:
+                    print(f"Gemini model {model} not available, trying the next one")
+                    last = e
+                    break
+                raise
     raise RuntimeError(f"No Gemini model worked: {last}")
 
 
