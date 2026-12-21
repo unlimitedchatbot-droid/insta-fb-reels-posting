@@ -49,30 +49,37 @@ LANGUAGE = "Hindi"                     # "Hindi", "English" or "Both" (Both = al
 VOICES = {"Hindi": "hi-IN-SwaraNeural",         # free Indian female voice (Microsoft edge-tts, no cost)
           "English": "en-IN-NeerjaNeural"}     # other: "en-IN-PrabhatNeural" (male)
 VERTICAL = True                       # True = Shorts 1080x1920, False = 1920x1080
-TARGET_WORDS = 64                     # starting guess; auto-corrected so the video is 25-30 seconds
-MIN_SECONDS, MAX_SECONDS = 25.0, 30.0  # hard limits for the finished video
+TARGET_WORDS = 160                    # starting guess (~1.9 Hindi words/sec); auto-corrected to fit MIN/MAX_SECONDS
+MIN_SECONDS, MAX_SECONDS = 80.0, 88.0  # hard limits for the finished video (Facebook Reels API max is 90 s)
 VOICE_RATE = "-4%"                    # slightly slower = calmer, more motivational (e.g. "+0%", "-8%")
 TAIL = 0.4                            # seconds of silence after the last word
 # Hashtags. Title gets TITLE_HASHTAGS, description gets DESC_HASHTAGS (only used when VERTICAL = True)
 TITLE_HASHTAGS = ["#Motivation", "#Shorts"]
 DESC_HASHTAGS = ["#Shorts", "#Reels", "#BusinessMotivation", "#Entrepreneur", "#BusinessOwner", "#Success", "#IndianBusiness"]
-PRIVACY = "private"                   # start with "private", change to "public" later
+PRIVACY = "public"                    # YouTube: "public" or "private" (YouTube forces private until your API project passes its audit)
 # Tried in this order. If Google retires a name (404 NOT_FOUND) the next one is used automatically.
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+YT_HASHTAGS = ["#BusinessMotivation", "#Shorts", "#Entrepreneur", "#BusinessOwner", "#Success", "#IndianBusiness"]
+YT_EXTRA_TAGS = ["business motivation", "business owner", "entrepreneur", "indian business", "business tips", "motivation hindi"]
 CATEGORY_ID = "22"                    # 22 = People&Blogs, 27 = Education, 24 = Entertainment
 FPS = 30
 # Where to publish: any of "youtube", "instagram", "facebook"
-CLOSING_LINE = ""                     # optional fixed last sentence spoken in every video (Hindi), "" = none
+CLOSING_LINE = ("30 Years of Business Experience! Follow me for practical business tips, solutions to real "
+                "business problems, and daily growth strategies. Like, Follow and Subscribe for daily updates!")
+                                      # spoken at the end of every video ("" = none)
+CAPTION_FOOTER = ("30 Years of Business Experience! 🚀\n"
+                  "Follow me for practical business tips, solutions to real business problems, and daily growth strategies.\n"
+                  "👍 Like, Follow & Subscribe for daily updates!")   # written in every caption, above the contact lines
 CAPTION_LIMIT = 2150                  # Instagram caption max is 2,200 characters (and 30 hashtags)
 SHOW_PHOTO_CREDITS = False            # True = add "Photos: Pixabay (names)" to the caption (not required)
 CONTACT_LINES = ("🌐 unlimitedchatbot.com\n"
                  "📞 6370332622")      # added at the end of every Instagram / Facebook caption ("" = off)
 META_HASHTAGS = ["#BusinessMotivation", "#Entrepreneur", "#BusinessOwner", "#Success", "#IndianBusiness",
                  "#Motivation", "#Reels"]
-PLATFORMS = ["instagram", "facebook"]   # Reels only. Add "youtube" if you also want YouTube Shorts
+PLATFORMS = ["youtube", "instagram", "facebook"]   # YouTube Shorts + Instagram Reels + Facebook Reels
 IG_SHARE_TO_FEED = True               # True = Reel also shows on your Instagram profile grid (still a Reel)
 META_API = "v21.0"
-NUM_IMAGES = 5                        # photos downloaded per video
+NUM_IMAGES = 12                       # photos downloaded per video
 USE_PEXELS = True                     # needs PEXELS_API_KEY (optional; Pexels paused new keys)
 USE_PIXABAY = True                    # needs PIXABAY_API_KEY (free); used if Pexels is missing/fails
 
@@ -216,6 +223,7 @@ def write_script(topic, words=None):
     from google import genai
 
     words = words or TARGET_WORDS
+    words = max(60, words - len(CLOSING_LINE.split()))      # the fixed closing line is added after Gemini's text
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     if LANG_NOW == "Hindi":
         lang_rule = ("Write title, description, tags and narration in simple, conversational Hindi "
@@ -253,11 +261,14 @@ Return JSON with keys:
   "image_alternates": list of {NUM_IMAGES} lists; each inner list has 2 simpler ENGLISH backup phrases (1-3 words)
                       for the SAME scene as image_keywords[N], used if the first phrase finds no photo
                       (for example ["invoice", "payment bill"]),
-  "narration": spoken text of {words} words (stay between {words - 3} and {words + 3} words). Structure:
+  "narration": spoken text of {words} words (stay between {words - 6} and {words + 6} words), for a video of
+               about {(MIN_SECONDS + MAX_SECONDS) / 2:.0f} seconds. Split it into {NUM_IMAGES} consecutive parts of about equal
+               length (no part labels in the text). Structure:
                1) a hook that names the pain point so the owner feels understood,
-               2) one powerful motivating thought (you are stronger than this problem),
-               3) two or three practical steps that solve it,
-               4) a strong, inspiring closing line that the owner will remember. End with that line only: do NOT ask the listener to follow, like, subscribe, share or comment, and do not mention the channel.
+               2) a short real-life style situation (without names) showing the struggle,
+               3) one powerful motivating thought (you are stronger than this problem),
+               4) four or five practical steps that solve it, each with a one-line example,
+               5) a strong, inspiring closing line that the owner will remember. End with that line only: do NOT ask the listener to follow, like, subscribe, share or comment, do not mention the channel, and do not say goodbye (a fixed closing is added after your text).
                Do NOT mention any product, software, app or company. No selling. Simple words, no emojis, no stage directions."""
     data = gemini_json(client, prompt)
     data["narration"] = re.sub(r"\s+", " ", data["narration"]).strip()
@@ -607,12 +618,11 @@ def upload(video_path, meta):
 
     yt = youtube_service()
     title = meta["title"][:90]
-    desc = meta["description"]
-    tags = list(meta.get("tags", []))
-    if VERTICAL:
+    desc = _caption(meta, hashtags=YT_HASHTAGS, limit=4900)       # long description, footer, contact, hashtags
+    tags = (list(meta.get("tags", [])) + YT_EXTRA_TAGS)[:15]
+    if VERTICAL:                                                  # vertical and under 3 min = a YouTube Short
         tag_title = " ".join(TITLE_HASHTAGS)
         title = title[:95 - len(tag_title)].rstrip() + " " + tag_title
-        desc += "\n\n" + " ".join(DESC_HASHTAGS)
     body = {
         "snippet": {"title": title, "description": desc, "tags": tags, "categoryId": CATEGORY_ID},
         "status": {"privacyStatus": PRIVACY, "selfDeclaredMadeForKids": False},
@@ -625,16 +635,18 @@ def upload(video_path, meta):
     print("Uploaded: https://youtu.be/" + resp["id"])
 
 
-def _caption(meta):
+def _caption(meta, hashtags=None, limit=None):
     """Long caption: title + detailed text + contact + hashtags, kept under Instagram's 2,200 character limit."""
     tail = []
+    if CAPTION_FOOTER:
+        tail.append(CAPTION_FOOTER)
     if CONTACT_LINES:
         tail.append(CONTACT_LINES)
-    tail.append(" ".join(META_HASHTAGS[:30]))
+    tail.append(" ".join((hashtags or META_HASHTAGS)[:30]))
     tail_text = "\n\n".join(tail)
     body = (meta.get("caption") or meta["description"]).strip()
     head = meta["title"] + "\n\n" + body
-    room = CAPTION_LIMIT - len(tail_text) - 2
+    room = (limit or CAPTION_LIMIT) - len(tail_text) - 2
     if len(head) > room:                                  # cut at the last full line, never mid-sentence
         cut = head[:room]
         head = cut[:cut.rfind("\n")] if "\n" in cut else cut
@@ -755,7 +767,7 @@ def verify_reel(path):
     if not (23 <= fps <= 60):
         problems.append("frame rate must be 23-60 fps")
     if not (MIN_SECONDS <= dur <= MAX_SECONDS):
-        problems.append("length must be 25-30 s")
+        problems.append(f"length must be {MIN_SECONDS:.0f}-{MAX_SECONDS:.0f} s")
     if size_mb > 250:
         problems.append("file is larger than 250 MB")
     if problems:
