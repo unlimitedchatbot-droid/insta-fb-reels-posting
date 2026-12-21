@@ -724,7 +724,8 @@ def _host_github_release(video_path):
     import requests
     token, repo = os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
     if not token or not repo:
-        return None
+        raise RuntimeError("GITHUB_TOKEN is missing: add the line  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  "
+                           "under env: of the 'Make and upload' step in .github/workflows/daily.yml")
     hdr = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
     info = requests.get(f"https://api.github.com/repos/{repo}", headers=hdr, timeout=60).json()
     if info.get("private", True):
