@@ -35,12 +35,15 @@ jobs:
       - name: Make and upload
         env:
           CI: "true"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          REELS_UPLOAD_URL: ${{ secrets.REELS_UPLOAD_URL }}
+          REELS_UPLOAD_KEY: ${{ secrets.REELS_UPLOAD_KEY }}
         run: |
           if [ "${{ github.event.inputs.test_only }}" = "true" ]; then
             python make_video.py --no-upload
