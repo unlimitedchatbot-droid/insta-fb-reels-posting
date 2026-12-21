@@ -1,9 +1,9 @@
 name: Daily videos
 on:
   schedule:
-    - cron: "30 3 * * *"    # 09:00 India
-    - cron: "30 8 * * *"    # 14:00 India
+    - cron: "30 0 * * *"    # 06:00 India
     - cron: "30 13 * * *"   # 19:00 India
+    - cron: "30 16 * * *"   # 22:00 India
   workflow_dispatch:
     inputs:
       test_only:
@@ -12,6 +12,9 @@ on:
         default: true
 permissions:
   contents: write
+concurrency:
+  group: reels-poster
+  cancel-in-progress: false
 jobs:
   make:
     runs-on: ubuntu-latest
@@ -45,10 +48,10 @@ jobs:
             python make_video.py
           fi
       - name: Save used topics
-        if: ${{ github.event.inputs.test_only != 'true' }}
+        if: ${{ always() && github.event.inputs.test_only != 'true' }}
         run: |
           git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
-          git add used_topics.txt topics.txt || true
+          for f in used_topics.txt used_images.txt topics.txt; do [ -f "$f" ] && git add "$f"; done; true
           git commit -m "update topics" || true
           git push || true
       - uses: actions/upload-artifact@v4
