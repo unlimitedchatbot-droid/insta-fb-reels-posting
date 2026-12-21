@@ -62,6 +62,12 @@ GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-
 CATEGORY_ID = "22"                    # 22 = People&Blogs, 27 = Education, 24 = Entertainment
 FPS = 30
 # Where to publish: any of "youtube", "instagram", "facebook"
+CAPTION_LIMIT = 2150                  # Instagram caption max is 2,200 characters (and 30 hashtags)
+SHOW_PHOTO_CREDITS = False            # True = add "Photos: Pixabay (names)" to the caption (not required)
+CONTACT_LINES = ("🌐 unlimitedchatbot.com\n"
+                 "📞 6370332622")      # added at the end of every Instagram / Facebook caption ("" = off)
+META_HASHTAGS = ["#BusinessMotivation", "#Entrepreneur", "#BusinessOwner", "#Success", "#IndianBusiness",
+                 "#Motivation", "#Reels"]
 PLATFORMS = ["instagram", "facebook"]   # Reels only. Add "youtube" if you also want YouTube Shorts
 IG_SHARE_TO_FEED = True               # True = Reel also shows on your Instagram profile grid (still a Reel)
 META_API = "v21.0"
@@ -221,16 +227,28 @@ Return JSON with keys:
   "title": catchy, emotional title under 70 characters, no hashtags,
   "description": 2 short sentences that work as an Instagram/Facebook caption, no hashtags, no product mention,
   "tags": list of 6 short tags,
-  "image_keywords": list of {NUM_IMAGES} ENGLISH stock-photo search phrases (2-4 words each), in the order
-                    of the video. Choose scenes that match the mood of the narration from this list:
-                    {IMAGE_THEMES}.
-                    Every phrase must show a business, office, shop or city-success setting.
-                    IMPORTANT: do NOT choose photos with a big visible face or portrait. Use people only as staff
-                    or colleagues in a meeting or at work, seen from behind, from the side, as a silhouette, or small
-                    in the frame; also use hands on a laptop, a meeting table, city skyline, office, shop counter.
-                    Never write the words portrait, face, smiling or close-up. Prefer the word "indian" for office
-                    or staff scenes. Never use pets, nature, food, travel or children.
-                    Use {NUM_IMAGES} clearly different scenes,
+  "caption": a detailed Instagram/Facebook caption of 1400-1800 characters (including spaces), no hashtags, no emojis
+             except 1-2 simple ones, no product mention. Use short lines with blank lines between parts:
+             a hook line naming the pain point; 2-3 lines that show you understand the owner's struggle;
+             "आज से ये करें:" followed by 5-6 numbered practical steps (each 1-2 lines, concrete and doable);
+             a powerful motivating closing paragraph; last line a question that makes owners comment
+             (for example which step they will start with),
+  "image_keywords": list of {NUM_IMAGES} ENGLISH stock-photo search phrases (2-4 words each). The narration is split
+                    into {NUM_IMAGES} equal consecutive parts and phrase number N is shown while part N is spoken, so
+                    phrase N must show exactly what part N talks about. The photos must clearly relate to the topic
+                    and to the spoken words, never random. Use concrete objects and scenes of THIS problem, e.g.
+                    late payments -> "invoice papers desk", "calculator cash notes", "bank cheque payment";
+                    staff not responsible -> "team meeting table", "task list whiteboard";
+                    no family time -> "empty office night", "family dinner table", "office clock evening";
+                    cash flow -> "calculator accounts book", "money counting hands". Generic office scenes
+                    (from: {IMAGE_THEMES}) only when nothing more specific fits.
+                    NO big visible faces or portraits: show people only from behind, from the side, as a silhouette,
+                    small in the frame, or show hands, objects, documents, screens, offices, shops, city.
+                    Never write portrait, face, smiling or close-up. Never pets, nature, food, travel or children.
+                    All {NUM_IMAGES} scenes must be clearly different from each other,
+  "image_alternates": list of {NUM_IMAGES} lists; each inner list has 2 simpler ENGLISH backup phrases (1-3 words)
+                      for the SAME scene as image_keywords[N], used if the first phrase finds no photo
+                      (for example ["invoice", "payment bill"]),
   "narration": spoken text of {words} words (stay between {words - 3} and {words + 3} words). Structure:
                1) a hook that names the pain point so the owner feels understood,
                2) one powerful motivating thought (you are stronger than this problem),
@@ -242,6 +260,32 @@ Return JSON with keys:
     return data
 
 
+USED_IMAGES_FILE = BASE / "used_images.txt"
+LAST_IMAGE_IDS = []
+
+
+def load_used_images():
+    if USED_IMAGES_FILE.exists():
+        return {l.strip() for l in USED_IMAGES_FILE.read_text(encoding="utf-8").splitlines() if l.strip()}
+    return set()
+
+
+def mark_used_images(ids):
+    if ids:
+        with open(USED_IMAGES_FILE, "a", encoding="utf-8") as f:
+            f.write("\n".join(ids) + "\n")
+
+
+def _used_ids(source):
+    return {x.split(":", 1)[1] for x in load_used_images() if x.startswith(source + ":")}
+
+
+def _word_hits(hit, kw):
+    words = [w for w in re.findall(r"[a-z]+", kw.lower()) if len(w) > 2 and w != "indian"]
+    tags = hit.get("tags", "").lower() + " "
+    return sum(1 for w in words if w in tags)
+
+
 def pexels_download(keywords, dest):
     """Download one photo per keyword from Pexels into dest. Returns (paths, credits)."""
     key = os.environ.get("PEXELS_API_KEY")
@@ -250,8 +294,9 @@ def pexels_download(keywords, dest):
     dest.mkdir(parents=True, exist_ok=True)
     orient = "portrait" if VERTICAL else "landscape"
     headers = {"Authorization": key, "User-Agent": "auto-video-maker/1.0"}
-    seen, paths, credits = set(), [], []
+    seen, paths, credits, chosen = {int(x) for x in _used_ids("pexels") if x.isdigit()}, [], [], []
     for i, kw in enumerate(keywords[:NUM_IMAGES], 1):
+        kw = kw.split("||")[0].strip()
         url = ("https://api.pexels.com/v1/search?"
                + urllib.parse.urlencode({"query": kw, "orientation": orient, "per_page": 15}))
         req = urllib.request.Request(url, headers=headers)
@@ -271,6 +316,7 @@ def pexels_download(keywords, dest):
             print(f"No Pexels result for '{kw}'")
             continue
         seen.add(photo["id"])
+        chosen.append(f"pexels:{photo['id']}")
         img_req = urllib.request.Request(photo["src"]["large2x"], headers={"User-Agent": headers["User-Agent"]})
         path = dest / f"{i}.jpg"
         with urllib.request.urlopen(img_req, timeout=60) as r:
@@ -278,6 +324,7 @@ def pexels_download(keywords, dest):
         paths.append(path)
         credits.append(photo.get("photographer", ""))
         print(f"Image {i}: '{kw}' -> {photo['url']}")
+    globals()["LAST_IMAGE_IDS"] = chosen
     return paths, credits
 
 
@@ -314,7 +361,7 @@ def pixabay_download(keywords, dest):
         raise RuntimeError("PIXABAY_API_KEY is not set")
     dest.mkdir(parents=True, exist_ok=True)
     orient = "vertical" if VERTICAL else "horizontal"
-    seen, paths, credits = set(), [], []
+    seen, paths, credits, chosen = {int(x) for x in _used_ids("pixabay") if x.isdigit()}, [], [], []
 
     def best_hit(kw):
         """Try searches from strict to loose; return the best-scoring unused photo."""
@@ -328,7 +375,7 @@ def pixabay_download(keywords, dest):
             except Exception as e:
                 print(f"  search failed for '{q}': {e}")
                 continue
-            fresh = [h for h in hits if h["id"] not in seen]
+            fresh = [h for h in hits if h["id"] not in seen and _word_hits(h, kw) >= 1]   # unused + on topic
             if not fresh:
                 continue
             top = max(fresh, key=lambda h: _tag_score(h, kw))
@@ -337,8 +384,15 @@ def pixabay_download(keywords, dest):
         return None, None
 
     fallbacks = iter(FALLBACK_QUERIES)
-    for i, kw in enumerate(keywords[:NUM_IMAGES], 1):
-        hit, used_q = best_hit(kw)
+    for i, kw_all in enumerate(keywords[:NUM_IMAGES], 1):
+        cands = [c.strip() for c in kw_all.split("||") if c.strip()] or [kw_all]
+        kw = cands[0]
+        hit, used_q = None, None
+        for c in cands:                          # main phrase first, then the topic backups
+            hit, used_q = best_hit(c)
+            if hit:
+                kw = c
+                break
         while hit is None:                      # nothing suitable: use the next generic business scene
             nxt = next(fallbacks, None)
             if nxt is None:
@@ -356,6 +410,7 @@ def pixabay_download(keywords, dest):
             print(f"No suitable photo for '{kw}'")
             continue
         seen.add(hit["id"])
+        chosen.append(f"pixabay:{hit['id']}")
         path = dest / f"{i}.jpg"
         req = urllib.request.Request(hit["largeImageURL"], headers={"User-Agent": "auto-video-maker/1.0"})
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -363,12 +418,17 @@ def pixabay_download(keywords, dest):
         paths.append(path)
         credits.append(hit.get("user", ""))
         print(f"Image {i}: '{kw}' (searched '{used_q}', score {_tag_score(hit, kw)}) -> {hit.get('pageURL', '')}")
+    globals()["LAST_IMAGE_IDS"] = chosen
     return paths, credits
 
 
 def get_images(meta, topic, work):
     """Pexels, then Pixabay, then your own images/ folder."""
     kws = list(meta.get("image_keywords") or [topic])
+    alts = meta.get("image_alternates") or []
+    for i in range(len(kws)):
+        extra = alts[i] if i < len(alts) and isinstance(alts[i], list) else []
+        kws[i] = "||".join([kws[i]] + [str(x) for x in extra[:2]])
     while len(kws) < NUM_IMAGES:
         kws.append(topic)
     sources = []
@@ -380,8 +440,10 @@ def get_images(meta, topic, work):
         try:
             paths, credits = fn(kws, work / "images")
             if len(paths) == NUM_IMAGES:
-                names = ", ".join(sorted({c for c in credits if c}))
-                meta["description"] += f"\n\nPhotos: {name} ({names})"
+                meta["_image_ids"] = list(LAST_IMAGE_IDS)
+                if SHOW_PHOTO_CREDITS:
+                    names = ", ".join(sorted({c for c in credits if c}))
+                    meta["description"] += f"\n\nPhotos: {name} ({names})"
                 return paths
             print(f"{name} gave too few photos")
         except Exception as e:  # network error, bad key, rate limit...
@@ -558,7 +620,27 @@ def upload(video_path, meta):
 
 
 def _caption(meta):
-    return (meta["title"] + "\n\n" + meta["description"] + "\n\n" + " ".join(DESC_HASHTAGS))[:2150]
+    """Long caption: title + detailed text + contact + hashtags, kept under Instagram's 2,200 character limit."""
+    tail = []
+    if CONTACT_LINES:
+        tail.append(CONTACT_LINES)
+    tail.append(" ".join(META_HASHTAGS[:30]))
+    tail_text = "\n\n".join(tail)
+    body = (meta.get("caption") or meta["description"]).strip()
+    head = meta["title"] + "\n\n" + body
+    room = CAPTION_LIMIT - len(tail_text) - 2
+    if len(head) > room:                                  # cut at the last full line, never mid-sentence
+        cut = head[:room]
+        head = cut[:cut.rfind("\n")] if "\n" in cut else cut
+    return (head.rstrip() + "\n\n" + tail_text)
+
+
+def _env(name):
+    """Read a secret and strip spaces, line breaks and quotes that are often pasted by mistake."""
+    v = os.environ.get(name, "").strip().strip('"').strip("'").strip()
+    if not v:
+        raise RuntimeError(f"Secret {name} is empty or missing in GitHub secrets")
+    return v
 
 
 def _check(r):
@@ -576,7 +658,9 @@ def upload_instagram(video_path, meta):
     import time
     import requests
 
-    token, ig_id = os.environ["META_PAGE_TOKEN"], os.environ["IG_USER_ID"]
+    token, ig_id = _env("META_PAGE_TOKEN"), _env("IG_USER_ID")
+    if not token.startswith("EAA"):
+        raise RuntimeError("META_PAGE_TOKEN should start with EAA - re-copy only the access_token value")
     base = f"https://graph.facebook.com/{META_API}"
     size = Path(video_path).stat().st_size
     r = requests.post(f"{base}/{ig_id}/media", data={
@@ -608,7 +692,7 @@ def upload_facebook(video_path, meta):
     import time
     import requests
 
-    token, page_id = os.environ["META_PAGE_TOKEN"], os.environ["FB_PAGE_ID"]
+    token, page_id = _env("META_PAGE_TOKEN"), _env("FB_PAGE_ID")
     base = f"https://graph.facebook.com/{META_API}"
     size = Path(video_path).stat().st_size
     r = requests.post(f"{base}/{page_id}/video_reels", data={"upload_phase": "start", "access_token": token})
@@ -717,6 +801,7 @@ def make_one(topic_override, do_upload):
 
     verify_reel(out)
     if do_upload:
+        mark_used_images(meta.get("_image_ids"))   # these photos are never used again in later videos
         if not topic_override:
             mark_used(topic)              # mark first so a partial failure never re-posts it everywhere
         publish_all(out, meta)
