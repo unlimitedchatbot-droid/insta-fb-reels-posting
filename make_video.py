@@ -190,8 +190,11 @@ def generate_topics(already, n=30):
 
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     skip = "; ".join(already[-60:])
-    prompt = (f"Give {n} different, specific YouTube Shorts topic ideas for this niche: {NICHE}. "
-              f"Write the ideas in English. Each is one short question or title. "
+    prompt = (f"Give {n} different, specific Instagram/Facebook Reels topic ideas for this niche: {NICHE}. "
+              f"Each idea is ONE real daily problem or pain point of an Indian business owner, MD or CEO "
+              f"(money, staff, customers, stress, family, fear, growth, competition, health, habits) "
+              f"written as 'problem: what to do about it'. Never about software, AI tools or any product. "
+              f"Write the ideas in English. Each is one short sentence. "
               f"Do not repeat or closely resemble these: {skip}. Return a JSON list of strings.")
     new = [t.strip() for t in gemini_json(client, prompt) if isinstance(t, str) and t.strip()]
     old = {t.lower() for t in already}
