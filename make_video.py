@@ -489,7 +489,7 @@ def build_video(images, voice_path, srt_name, out_path, duration, workdir):
     concat_in = "".join(f"[v{i}]" for i in range(n))
     parts.append(f"{concat_in}concat=n={n}:v=1:a=0[cv]")
     style = f"FontName={FONT_NOW},FontSize=14,Bold=1,Outline=2,Shadow=0,Alignment=2,MarginV=40"
-    parts.append(f"[cv]subtitles={srt_name}:force_style='{style}'[v]")
+    parts.append(f"[cv]subtitles={srt_name}:force_style='{style}',scale=out_range=tv,format=yuv420p[v]")
 
     if music:
         parts.append(
@@ -503,7 +503,7 @@ def build_video(images, voice_path, srt_name, out_path, duration, workdir):
            "-map", "[v]", "-map", amap,
            "-t", f"{duration:.2f}",
            "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-profile:v", "high", "-level", "4.1",
-           "-pix_fmt", "yuv420p", "-r", str(FPS),
+           "-pix_fmt", "yuv420p", "-color_range", "tv", "-r", str(FPS),
            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
            str(out_path)]
     # cwd = workdir so the subtitles filter can use a simple relative file name
@@ -658,8 +658,8 @@ def verify_reel(path):
     problems = []
     if (v["width"], v["height"]) != (1080, 1920):
         problems.append("size must be 1080x1920 (9:16)")
-    if v["codec_name"] != "h264" or v["pix_fmt"] != "yuv420p":
-        problems.append("video must be H.264 yuv420p")
+    if v["codec_name"] != "h264" or v["pix_fmt"] not in ("yuv420p", "yuvj420p"):
+        problems.append("video must be H.264 yuv420p (4:2:0)")
     if not a or a["codec_name"] != "aac":
         problems.append("audio must be AAC")
     if not (23 <= fps <= 60):
