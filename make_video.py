@@ -297,10 +297,17 @@ def _used_ids(source):
     return {x.split(":", 1)[1] for x in load_used_images() if x.startswith(source + ":")}
 
 
+def _words(kw):
+    return [w for w in re.findall(r"[a-z]+", kw.lower()) if len(w) > 2 and w != "indian"]
+
+
+def _need_hits(kw):
+    return 2 if len(_words(kw)) >= 3 else 1          # longer phrases must match at least 2 words of the photo tags
+
+
 def _word_hits(hit, kw):
-    words = [w for w in re.findall(r"[a-z]+", kw.lower()) if len(w) > 2 and w != "indian"]
     tags = hit.get("tags", "").lower() + " "
-    return sum(1 for w in words if w in tags)
+    return sum(1 for w in _words(kw) if w in tags)
 
 
 def pexels_download(keywords, dest):
@@ -392,7 +399,7 @@ def pixabay_download(keywords, dest):
             except Exception as e:
                 print(f"  search failed for '{q}': {e}")
                 continue
-            fresh = [h for h in hits if h["id"] not in seen and _word_hits(h, kw) >= 1]   # unused + on topic
+            fresh = [h for h in hits if h["id"] not in seen and _word_hits(h, kw) >= _need_hits(kw)]   # unused + on topic
             if not fresh:
                 continue
             top = max(fresh, key=lambda h: _tag_score(h, kw))
@@ -671,8 +678,99 @@ def _check(r):
     return data
 
 
+_HOST_CLEANUP = []
+
+
+def _reachable(url):
+    """Instagram must be able to download the video: check that the link answers like a video file."""
+    import requests
+    r = requests.get(url, headers={"Range": "bytes=0-1023"}, stream=True, allow_redirects=True, timeout=60)
+    ctype = r.headers.get("content-type", "")
+    r.close()
+    print(f"Hosted video check: HTTP {r.status_code}, {ctype}")
+    if r.status_code not in (200, 206):
+        raise RuntimeError(f"hosted video not reachable: HTTP {r.status_code}")
+    return url
+
+
+def _host_own_server(video_path):
+    """Method 1: your own server (upload.php). Needs secrets REELS_UPLOAD_URL and REELS_UPLOAD_KEY."""
+    import requests
+    url = os.environ.get("REELS_UPLOAD_URL", "").strip()
+    key = os.environ.get("REELS_UPLOAD_KEY", "").strip()
+    if not url or not key:
+        return None
+    with open(video_path, "rb") as f:
+        r = requests.post(url, headers={"X-Upload-Key": key},
+                          files={"video": ("reel.mp4", f, "video/mp4")}, timeout=900)
+    return _check(r)["url"]
+
+
+def _host_litterbox(video_path):
+    """Method 2: free temporary file host litterbox.catbox.moe (no account, file is deleted after 24 hours)."""
+    import requests
+    with open(video_path, "rb") as f:
+        r = requests.post("https://litterbox.catbox.moe/resources/internals/api.php",
+                          data={"reqtype": "fileupload", "time": "24h"},
+                          files={"fileToUpload": ("reel.mp4", f, "video/mp4")}, timeout=900)
+    url = r.text.strip()
+    if r.status_code != 200 or not url.startswith("https://"):
+        raise RuntimeError(f"litterbox said: HTTP {r.status_code} {url[:150]}")
+    return url
+
+
+def _host_github_release(video_path):
+    """Method 3: GitHub release asset. Works only if THIS repository is public. Needs no extra secret."""
+    import requests
+    token, repo = os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repo:
+        return None
+    hdr = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
+    info = requests.get(f"https://api.github.com/repos/{repo}", headers=hdr, timeout=60).json()
+    if info.get("private", True):
+        raise RuntimeError("repository is private, so the release link would not be public")
+    tag = "reel-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+    rel = _check(requests.post(f"https://api.github.com/repos/{repo}/releases", headers=hdr,
+                               json={"tag_name": tag, "name": tag, "body": "temporary"}, timeout=60))
+    def cleanup():
+        requests.delete(f"https://api.github.com/repos/{repo}/releases/{rel['id']}", headers=hdr, timeout=60)
+        requests.delete(f"https://api.github.com/repos/{repo}/git/refs/tags/{tag}", headers=hdr, timeout=60)
+    _HOST_CLEANUP.append(cleanup)
+    upload_url = rel["upload_url"].split("{")[0] + "?name=reel.mp4"
+    with open(video_path, "rb") as f:
+        asset = _check(requests.post(upload_url, headers={**hdr, "Content-Type": "video/mp4"}, data=f, timeout=900))
+    return asset["browser_download_url"]
+
+
+HOST_ORDER = ["github release", "litterbox", "your server"]    # which way to try first for the Instagram video link
+
+
+def host_video(video_path):
+    """Instagram only accepts a public https link to the video. Try each free way until one works."""
+    ways = {"your server": _host_own_server, "litterbox": _host_litterbox, "github release": _host_github_release}
+    errors = []
+    for name in HOST_ORDER:
+        try:
+            url = ways[name](video_path)
+            if not url:
+                continue
+            print(f"Video hosted with {name}: {url}")
+            return _reachable(url)
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+            print(f"Hosting with {name} failed: {e}")
+            for fn in _HOST_CLEANUP:                       # remove a half-made release before the next way
+                try:
+                    fn()
+                except Exception:
+                    pass
+            _HOST_CLEANUP.clear()
+    raise RuntimeError("Could not make a public link for Instagram. " + " | ".join(errors))
+
+
 def upload_instagram(video_path, meta):
-    """Instagram Reel via Graph API resumable upload (no public URL needed)."""
+    """Instagram Reel via Graph API. Uses video_url (your server) - the direct-upload route of Meta
+    only works for apps with 'Facebook Login for Business'."""
     import time
     import requests
 
@@ -680,20 +778,29 @@ def upload_instagram(video_path, meta):
     if not token.startswith("EAA"):
         raise RuntimeError("META_PAGE_TOKEN should start with EAA - re-copy only the access_token value")
     base = f"https://graph.facebook.com/{META_API}"
-    size = Path(video_path).stat().st_size
-    r = requests.post(f"{base}/{ig_id}/media", data={
-        "media_type": "REELS", "upload_type": "resumable",
-        "caption": _caption(meta), "share_to_feed": "true" if IG_SHARE_TO_FEED else "false", "access_token": token})
-    cid = _check(r)["id"]
-    with open(video_path, "rb") as f:
-        r = requests.post(f"https://rupload.facebook.com/ig-api-upload/{META_API}/{cid}",
-                          headers={"Authorization": "OAuth " + token, "offset": "0", "file_size": str(size)},
-                          data=f)
-    _check(r)
-    for _ in range(40):                      # wait until Instagram finished processing (max ~6 min)
+    try:
+        video_url = host_video(video_path)
+        data = {"media_type": "REELS", "caption": _caption(meta), "video_url": video_url,
+                "share_to_feed": "true" if IG_SHARE_TO_FEED else "false", "access_token": token}
+        cid = _check(requests.post(f"{base}/{ig_id}/media", data=data))["id"]
+        _ig_wait_and_publish(base, ig_id, cid, token)
+    finally:
+        for fn in _HOST_CLEANUP:
+            try:
+                fn()
+            except Exception as e:
+                print("cleanup failed:", e)
+        _HOST_CLEANUP.clear()
+
+
+def _ig_wait_and_publish(base, ig_id, cid, token):
+    import time
+    import requests
+
+    for _ in range(40):                      # wait until Instagram finished processing (max ~7 min)
         st = requests.get(f"{base}/{cid}", params={"fields": "status_code,status", "access_token": token}).json()
         code = st.get("status_code")
-        print("Instagram status:", code)
+        print("Instagram status:", code, st.get("status", ""))
         if code == "FINISHED":
             break
         if code in ("ERROR", "EXPIRED"):
