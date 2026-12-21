@@ -62,6 +62,7 @@ GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-
 CATEGORY_ID = "22"                    # 22 = People&Blogs, 27 = Education, 24 = Entertainment
 FPS = 30
 # Where to publish: any of "youtube", "instagram", "facebook"
+CLOSING_LINE = ""                     # optional fixed last sentence spoken in every video (Hindi), "" = none
 CAPTION_LIMIT = 2150                  # Instagram caption max is 2,200 characters (and 30 hashtags)
 SHOW_PHOTO_CREDITS = False            # True = add "Photos: Pixabay (names)" to the caption (not required)
 CONTACT_LINES = ("🌐 unlimitedchatbot.com\n"
@@ -256,10 +257,12 @@ Return JSON with keys:
                1) a hook that names the pain point so the owner feels understood,
                2) one powerful motivating thought (you are stronger than this problem),
                3) two or three practical steps that solve it,
-               4) a strong inspiring closing line, then 'follow for daily business motivation'.
+               4) a strong, inspiring closing line that the owner will remember. End with that line only: do NOT ask the listener to follow, like, subscribe, share or comment, and do not mention the channel.
                Do NOT mention any product, software, app or company. No selling. Simple words, no emojis, no stage directions."""
     data = gemini_json(client, prompt)
     data["narration"] = re.sub(r"\s+", " ", data["narration"]).strip()
+    if CLOSING_LINE:
+        data["narration"] += " " + CLOSING_LINE
     return data
 
 
