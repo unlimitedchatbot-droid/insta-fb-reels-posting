@@ -1,0 +1,60 @@
+name: Daily videos
+on:
+  schedule:
+    # 6 posts a day: 05:00, 07:00, 15:00, 19:00, 21:00, 23:00 India time
+    - cron: "30 1,9,13,15,17,23 * * *"
+  workflow_dispatch:
+    inputs:
+      test_only:
+        description: "Make the video only, do not upload"
+        type: boolean
+        default: true
+permissions:
+  contents: write
+concurrency:
+  group: reels-poster
+  cancel-in-progress: false
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ffmpeg and fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core fonts-dejavu-core
+      - run: pip install -r requirements.txt
+      - name: Write YouTube token (only if you use YouTube)
+        env:
+          YT_TOKEN: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+        run: |
+          if [ -n "$YT_TOKEN" ]; then printf '%s' "$YT_TOKEN" > token.json; fi
+      - name: Make and upload
+        env:
+          CI: "true"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+        run: |
+          if [ "${{ github.event.inputs.test_only }}" = "true" ]; then
+            python make_video.py --no-upload
+          else
+            python make_video.py
+          fi
+      - name: Save used topics
+        if: ${{ always() && github.event.inputs.test_only != 'true' }}
+        run: |
+          git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
+          for f in used_topics.txt used_images.txt topics.txt; do [ -f "$f" ] && git add "$f"; done; true
+          git commit -m "update topics" || true
+          git push || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event.inputs.test_only == 'true' }}
+        with:
+          name: test-video
+          path: output/**/video.mp4
