@@ -238,6 +238,15 @@ def mark_used(topic):
         f.write(topic + "\n")
 
 
+def _as_text(value, sep=" "):
+    """Gemini sometimes returns a list (or dict) of parts where one string was asked for. Join it."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        return sep.join(_as_text(v, sep) for v in value if v)
+    return "" if value is None else str(value)
+
+
 def write_script(topic, words=None):
     from google import genai
 
@@ -289,7 +298,19 @@ Return JSON with keys:
                4) four or five practical steps that solve it, each with a one-line example,
                5) a strong, inspiring closing line that the owner will remember. End with that line only: do NOT ask the listener to follow, like, subscribe, share or comment, do not mention the channel, and do not say goodbye (a fixed closing is added after your text).
                Do NOT mention any product, software, app or company. No selling. Simple words, no emojis, no stage directions."""
-    data = gemini_json(client, prompt)
+    for attempt in range(1, 4):
+        data = gemini_json(client, prompt)
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            data = data[0]                                  # answer wrapped in a list
+        if isinstance(data, dict):
+            for key, sep in (("title", " "), ("description", " "), ("caption", "\n"), ("narration", " ")):
+                data[key] = _as_text(data.get(key), sep).strip()
+            if data["title"] and data["narration"]:
+                data["description"] = data["description"] or data["title"]
+                break
+        print(f"Gemini left out the title or narration (try {attempt}/3)")
+    else:
+        raise RuntimeError("Gemini did not return a usable script after 3 tries")
     data["narration"] = re.sub(r"\s+", " ", data["narration"]).strip()
     if CLOSING_LINE:
         data["narration"] += " " + CLOSING_LINE
