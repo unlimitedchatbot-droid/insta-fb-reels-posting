@@ -58,7 +58,7 @@ TITLE_HASHTAGS = ["#Motivation", "#Shorts"]
 DESC_HASHTAGS = ["#Shorts", "#Reels", "#BusinessMotivation", "#Entrepreneur", "#BusinessOwner", "#Success", "#IndianBusiness"]
 PRIVACY = "public"                    # YouTube: "public" or "private" (YouTube forces private until your API project passes its audit)
 # Tried in this order. If Google retires a name (404 NOT_FOUND) the next one is used automatically.
-GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+GEMINI_MODELS = ["gemini-3.5-flash-lite"]   # only the low-cost model (free on a project without billing)
 YT_HASHTAGS = ["#BusinessMotivation", "#Shorts", "#Entrepreneur", "#BusinessOwner", "#Success", "#IndianBusiness"]
 YT_EXTRA_TAGS = ["business motivation", "business owner", "entrepreneur", "indian business", "business tips", "motivation hindi"]
 CATEGORY_ID = "22"                    # 22 = People&Blogs, 27 = Education, 24 = Entertainment
@@ -196,6 +196,7 @@ def gemini_json(client, prompt):
             try:
                 resp = client.models.generate_content(
                     model=model, contents=prompt, config={"response_mime_type": "application/json"})
+                print("Gemini usage:", model, resp.usage_metadata)
                 return _parse_json(resp.text)
             except json.JSONDecodeError as e:
                 print(f"Gemini sent unreadable JSON (try {attempt}/3): {e}")
