@@ -58,7 +58,7 @@ TITLE_HASHTAGS = ["#Motivation", "#Shorts"]
 DESC_HASHTAGS = ["#Shorts", "#Reels", "#BusinessMotivation", "#Entrepreneur", "#BusinessOwner", "#Success", "#IndianBusiness"]
 PRIVACY = "public"                    # YouTube: "public" or "private" (YouTube forces private until your API project passes its audit)
 # Tried in this order. If Google retires a name (404 NOT_FOUND) the next one is used automatically.
-GEMINI_MODELS = ["gemini-3.5-flash-lite"]   # only the low-cost model (free on a project without billing)
+GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]   # low-cost models; second one is the backup
 YT_HASHTAGS = ["#BusinessMotivation", "#Shorts", "#Entrepreneur", "#BusinessOwner", "#Success", "#IndianBusiness"]
 YT_EXTRA_TAGS = ["business motivation", "business owner", "entrepreneur", "indian business", "business tips", "motivation hindi"]
 CATEGORY_ID = "22"                    # 22 = People&Blogs, 27 = Education, 24 = Entertainment
@@ -192,14 +192,14 @@ def gemini_json(client, prompt):
     A badly formed answer is asked for again (up to 3 times) instead of stopping the whole run."""
     last = None
     for model in GEMINI_MODELS:
-        for attempt in range(1, 4):
+        for attempt in range(1, 6):
             try:
                 resp = client.models.generate_content(
                     model=model, contents=prompt, config={"response_mime_type": "application/json"})
                 print("Gemini usage:", model, resp.usage_metadata)
                 return _parse_json(resp.text)
             except json.JSONDecodeError as e:
-                print(f"Gemini sent unreadable JSON (try {attempt}/3): {e}")
+                print(f"Gemini sent unreadable JSON (try {attempt}/5): {e}")
                 last = e
                 continue
             except Exception as e:
@@ -208,6 +208,13 @@ def gemini_json(client, prompt):
                     print(f"Gemini model {model} not available, trying the next one")
                     last = e
                     break
+                if "503" in msg or "UNAVAILABLE" in msg:      # model busy: wait and try again
+                    print(f"Gemini model {model} is busy (try {attempt}/5)")
+                    last = e
+                    if attempt < 5:
+                        import time
+                        time.sleep(20 * attempt)
+                    continue
                 raise
     raise RuntimeError(f"No Gemini model worked: {last}")
 
