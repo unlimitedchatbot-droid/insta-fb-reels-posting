@@ -30,3 +30,4 @@ Bank balance looks high but bills are pending: a practical way for a business ow
 A large order needs money you do not have: a practical way for a business owner to handle it
 Refunds hurting your monthly cash: a practical way for a business owner to handle it
 Electricity bill rising without reason: a practical way for a business owner to handle it
+Paying for software nobody uses: a practical way for a business owner to handle it
